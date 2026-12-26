@@ -92,6 +92,26 @@
     max-width:90vw; text-align:center;
   }
   #toast.show { opacity:1; transform:translateX(-50%) translateY(0); }
+
+  /* 性能监控 overlay */
+  #perf {
+    position:fixed; right:10px; top:76px; z-index:30; width:196px;
+    background:rgba(5,12,20,.68); backdrop-filter:blur(6px);
+    border:1px solid rgba(120,220,255,.35); border-radius:10px;
+    color:#b8f0c8; font-family:Consolas,Menlo,monospace; font-size:12px;
+    padding:8px 10px; box-shadow:0 4px 16px rgba(0,0,0,.45);
+  }
+  #perfHead { display:flex; justify-content:space-between; align-items:center; cursor:pointer; color:#7fdcff; font-weight:bold; }
+  #perfBody { margin-top:6px; line-height:1.65; }
+  #perfBody b { color:#fff; font-variant-numeric:tabular-nums; }
+  #perf .fpsBig { font-size:22px; color:#5cff8a; }
+  #fpsCanvas { width:100%; height:36px; display:block; margin:4px 0; background:rgba(255,255,255,.06); border-radius:4px; }
+  #perf.collapsed #perfBody { display:none; }
+  @media (max-width:640px) {
+    #perf { width:150px; top:auto; bottom:54px; right:8px; font-size:11px; padding:6px 8px; }
+    #perf .fpsBig { font-size:17px; }
+    #fpsCanvas { height:26px; }
+  }
 </style>
 </head>
 <body>
@@ -111,6 +131,18 @@
   <div id="emptyHint">桌面空空如也<br>点击右上角「点开新建文档」，<br>它会每秒更新版本并自我复制……</div>
 </div>
 
+
+<div id="perf">
+  <div id="perfHead"><span>📊 性能监控</span><span id="perfToggle">▾</span></div>
+  <div id="perfBody">
+    <div><span class="fpsBig" id="pfFps">--</span> FPS</div>
+    <canvas id="fpsCanvas" width="176" height="36"></canvas>
+    <div>文档 <b id="pfCount">0</b> 份 · 新增 <b id="pfAdded">0</b>/秒</div>
+    <div>版本 <b id="pfVersion">1.0</b> · 运行 <b id="pfSeconds">0</b> 秒</div>
+    <div id="pfDevice"></div>
+    <div id="pfHeap"></div>
+  </div>
+</div>
 <div id="taskbar"><span>🪟 自我迭代桌面</span><span id="clock"></span></div>
 <div id="toast"></div>
 
@@ -122,6 +154,7 @@ let seconds = 0;
 let docCount = 0;
 let timer = null;
 let running = false;
+let lastAdded = 0;
 
 const desktop   = document.getElementById("desktop");
 const stVersion = document.getElementById("stVersion");
@@ -174,6 +207,7 @@ function tick() {
   const existing = docCount;
   const target = Math.min(existing * 2, MAX_DOCS);
   updateAllBadges();
+  lastAdded = target - existing;
   for (let i = existing; i < target; i++) createDoc();
   refreshStats();
 }
@@ -210,6 +244,7 @@ function clearAll() {
   versionTenths = 10;
   seconds = 0;
   docCount = 0;
+  lastAdded = 0;
   btnStart.textContent = "▶ 点开新建文档";
   refreshStats();
   showToast("🗑 已清空所有产生的文档");
@@ -227,6 +262,92 @@ function clock() {
 }
 clock(); setInterval(clock, 1000);
 refreshStats();
+
+// ===== 性能监控 =====
+(function perfMonitor() {
+  const pfFps = document.getElementById("pfFps");
+  const pfCount = document.getElementById("pfCount");
+  const pfAdded = document.getElementById("pfAdded");
+  const pfVersion = document.getElementById("pfVersion");
+  const pfSeconds = document.getElementById("pfSeconds");
+  const pfDevice = document.getElementById("pfDevice");
+  const pfHeap = document.getElementById("pfHeap");
+  const canvas = document.getElementById("fpsCanvas");
+  const ctx = canvas.getContext("2d");
+  const history = new Array(60).fill(0);
+
+  // 设备状况（静态部分）
+  const ua = navigator.userAgent;
+  const os = /Android/.test(ua) ? "Android" : /iPhone|iPad/.test(ua) ? "iOS" :
+             /Windows/.test(ua) ? "Windows" : /Mac OS/.test(ua) ? "macOS" :
+             /Linux/.test(ua) ? "Linux" : "未知系统";
+  const browser = /Edg\//.test(ua) ? "Edge" : /MicroMessenger/.test(ua) ? "微信" :
+                  /Chrome\//.test(ua) ? "Chrome" : /Firefox\//.test(ua) ? "Firefox" :
+                  /Safari\//.test(ua) ? "Safari" : "浏览器";
+  let device = browser + " · " + os + "<br>屏幕 " + screen.width + "×" + screen.height +
+               " @" + (window.devicePixelRatio || 1) + "x";
+  if (navigator.hardwareConcurrency) device += "<br>CPU " + navigator.hardwareConcurrency + " 核";
+  if (navigator.deviceMemory) device += " · 内存≈" + navigator.deviceMemory + "GB";
+  const conn = navigator.connection;
+  if (conn && conn.effectiveType) device += "<br>网络 " + conn.effectiveType +
+    (conn.downlink ? " · " + conn.downlink + "Mbps" : "");
+  pfDevice.innerHTML = device;
+
+  // FPS 测量
+  let frames = 0, lastT = performance.now(), fps = 0;
+  function loop(now) {
+    frames++;
+    if (now - lastT >= 500) {
+      fps = Math.round(frames * 1000 / (now - lastT));
+      frames = 0; lastT = now;
+      history.push(fps); history.shift();
+      draw();
+    }
+    requestAnimationFrame(loop);
+  }
+  function draw() {
+    const w = canvas.width, h = canvas.height, max = 120;
+    ctx.clearRect(0, 0, w, h);
+    ctx.strokeStyle = "rgba(255,255,255,.25)";
+    ctx.beginPath();
+    const y60 = h - 60 / max * h;
+    ctx.moveTo(0, y60); ctx.lineTo(w, y60); ctx.stroke();
+    ctx.strokeStyle = fps >= 50 ? "#5cff8a" : fps >= 25 ? "#ffd76a" : "#ff6b6b";
+    ctx.lineWidth = 1.6; ctx.beginPath();
+    history.forEach((v, i) => {
+      const x = i / (history.length - 1) * w;
+      const y = h - Math.min(v, max) / max * h;
+      i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+  }
+  requestAnimationFrame(loop);
+
+  // 面板数值刷新
+  setInterval(() => {
+    pfFps.textContent = fps;
+    pfFps.style.color = fps >= 50 ? "#5cff8a" : fps >= 25 ? "#ffd76a" : "#ff6b6b";
+    pfCount.textContent = docCount;
+    pfAdded.textContent = running ? lastAdded : 0;
+    pfVersion.textContent = fmtVersion();
+    pfSeconds.textContent = seconds;
+    if (performance.memory) {
+      const used = performance.memory.usedJSHeapSize / 1048576;
+      const limit = performance.memory.jsHeapSizeLimit / 1048576;
+      pfHeap.innerHTML = "JS堆 " + used.toFixed(1) + " / " + limit.toFixed(0) + " MB";
+    } else {
+      pfHeap.textContent = "";
+    }
+  }, 500);
+
+  // 折叠
+  const perf = document.getElementById("perf");
+  document.getElementById("perfHead").addEventListener("click", () => {
+    perf.classList.toggle("collapsed");
+    document.getElementById("perfToggle").textContent =
+      perf.classList.contains("collapsed") ? "▸" : "▾";
+  });
+})();
 </script>
 </body>
 </html>
