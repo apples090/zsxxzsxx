@@ -116,7 +116,7 @@
 
 <script>
 "use strict";
-const MAX_DOCS = 256;              // 安全上限，防止页面卡死
+const MAX_DOCS = Infinity;         // 无上限，翻倍到底
 let versionTenths = 10;            // 版本用整数十分位存：10 = 1.0，避免浮点误差
 let seconds = 0;
 let docCount = 0;
@@ -176,10 +176,6 @@ function tick() {
   updateAllBadges();
   for (let i = existing; i < target; i++) createDoc();
   refreshStats();
-  if (docCount >= MAX_DOCS) {
-    stop();
-    showToast("⚠️ 已达到安全上限 " + MAX_DOCS + " 份文档，自动停止，防止页面卡死。可以清空后重新开始。");
-  }
 }
 
 function start() {
