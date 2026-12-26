@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>自我迭代 1.0</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; font-family:"Microsoft YaHei","PingFang SC",sans-serif; }
+  body {
+    min-height:100vh;
+    background: linear-gradient(160deg,#1a3a5c 0%,#2e6b8a 45%,#7fb3c8 100%);
+    overflow-x:hidden; user-select:none;
+  }
+  /* 顶部状态栏 */
+  #statusbar {
+    position:sticky; top:0; z-index:10;
+    display:flex; align-items:center; gap:18px; flex-wrap:wrap;
+    padding:12px 20px;
+    background:rgba(10,25,40,.72); backdrop-filter:blur(8px);
+    color:#eaf4fb; box-shadow:0 2px 12px rgba(0,0,0,.35);
+  }
+  #statusbar h1 { font-size:20px; letter-spacing:2px; }
+  .stat { font-size:14px; opacity:.95; }
+  .stat b { font-size:18px; color:#ffd76a; font-variant-numeric:tabular-nums; }
+  .spacer { flex:1; }
+  button {
+    border:none; cursor:pointer; border-radius:8px;
+    padding:9px 20px; font-size:15px; font-weight:bold;
+    transition:transform .12s, filter .12s;
+  }
+  button:hover { filter:brightness(1.12); }
+  button:active { transform:scale(.95); }
+  button:disabled { opacity:.45; cursor:not-allowed; }
+  #btnStart { background:#2ecc71; color:#fff; }
+  #btnStop  { background:#e67e22; color:#fff; }
+  #btnClear { background:#e74c3c; color:#fff; }
+  /* 桌面 */
+  #desktop {
+    display:grid;
+    grid-template-columns:repeat(auto-fill,92px);
+    gap:14px; padding:24px; align-content:start;
+  }
+  #emptyHint {
+    grid-column:1/-1; text-align:center; color:rgba(255,255,255,.85);
+    font-size:17px; padding:70px 0; line-height:2;
+  }
+  .doc {
+    display:flex; flex-direction:column; align-items:center; gap:5px;
+    padding:10px 4px 8px; border-radius:10px;
+    animation:pop .45s cubic-bezier(.2,1.6,.4,1) both;
+  }
+  .doc:hover { background:rgba(255,255,255,.16); }
+  @keyframes pop {
+    0% { transform:scale(.2) rotate(-8deg); opacity:0; }
+    100% { transform:scale(1) rotate(0); opacity:1; }
+  }
+  .doc .icon {
+    width:52px; height:64px; position:relative;
+    background:linear-gradient(180deg,#ffffff,#e8eef4);
+    border-radius:5px; box-shadow:0 3px 8px rgba(0,0,0,.35);
+  }
+  .doc .icon::before {
+    content:""; position:absolute; top:0; right:0;
+    border-style:solid; border-width:0 16px 16px 0;
+    border-color:#7fb3c8 #7fb3c8 #c9d8e2 #c9d8e2;
+    border-radius:0 5px 0 4px;
+  }
+  .doc .icon::after {
+    content:""; position:absolute; left:9px; right:9px; top:24px; height:3px;
+    background:#b9c9d6; border-radius:2px;
+    box-shadow:0 8px 0 #cbd9e4, 0 16px 0 #dbe6ee;
+  }
+  .doc .name {
+    color:#fff; font-size:12px; text-align:center; line-height:1.35;
+    text-shadow:0 1px 3px rgba(0,0,0,.6); word-break:break-all;
+  }
+  .doc .ver {
+    background:#ffd76a; color:#5a4300; font-size:11px; font-weight:bold;
+    padding:1px 7px; border-radius:99px;
+  }
+  /* 底部任务栏 */
+  #taskbar {
+    position:fixed; left:0; right:0; bottom:0; height:44px;
+    background:rgba(10,25,40,.78); backdrop-filter:blur(8px);
+    display:flex; align-items:center; gap:14px; padding:0 18px;
+    color:#dbeaf4; font-size:13px;
+  }
+  #toast {
+    position:fixed; left:50%; bottom:64px; transform:translateX(-50%) translateY(20px);
+    background:rgba(0,0,0,.82); color:#fff; padding:12px 24px; border-radius:10px;
+    font-size:15px; opacity:0; pointer-events:none; transition:all .3s; z-index:20;
+    max-width:90vw; text-align:center;
+  }
+  #toast.show { opacity:1; transform:translateX(-50%) translateY(0); }
+</style>
+</head>
+<body>
+
+<div id="statusbar">
+  <h1>🧬 自我迭代</h1>
+  <span class="stat">当前版本 <b id="stVersion">1.0</b></span>
+  <span class="stat">文档数量 <b id="stCount">0</b> 份</span>
+  <span class="stat">已运行 <b id="stSeconds">0</b> 秒</span>
+  <div class="spacer"></div>
+  <button id="btnStart">▶ 点开新建文档</button>
+  <button id="btnStop" disabled>⏸ 停止</button>
+  <button id="btnClear">🗑 清空产生的文档</button>
+</div>
+
+<div id="desktop">
+  <div id="emptyHint">桌面空空如也<br>点击右上角「点开新建文档」，<br>它会每秒更新版本并自我复制……</div>
+</div>
+
+<div id="taskbar"><span>🪟 自我迭代桌面</span><span id="clock"></span></div>
+<div id="toast"></div>
+
+<script>
+"use strict";
+const MAX_DOCS = 256;              // 安全上限，防止页面卡死
+let versionTenths = 10;            // 版本用整数十分位存：10 = 1.0，避免浮点误差
+let seconds = 0;
+let docCount = 0;
+let timer = null;
+let running = false;
+
+const desktop   = document.getElementById("desktop");
+const stVersion = document.getElementById("stVersion");
+const stCount   = document.getElementById("stCount");
+const stSeconds = document.getElementById("stSeconds");
+const btnStart  = document.getElementById("btnStart");
+const btnStop   = document.getElementById("btnStop");
+const btnClear  = document.getElementById("btnClear");
+const toast     = document.getElementById("toast");
+
+function fmtVersion() { return (versionTenths / 10).toFixed(1); }
+
+function showToast(msg) {
+  toast.textContent = msg;
+  toast.classList.add("show");
+  setTimeout(() => toast.classList.remove("show"), 3200);
+}
+
+function refreshStats() {
+  stVersion.textContent = fmtVersion();
+  stCount.textContent = docCount;
+  stSeconds.textContent = seconds;
+}
+
+// 新建一份标注当前版本的文档
+function createDoc() {
+  const hint = document.getElementById("emptyHint");
+  if (hint) hint.remove();
+  docCount++;
+  const el = document.createElement("div");
+  el.className = "doc";
+  el.style.animationDelay = Math.min(docCount % 64, 40) * 12 + "ms";
+  el.innerHTML =
+    '<div class="icon"></div>' +
+    '<div class="name">自我迭代文档<br>#' + docCount + '</div>' +
+    '<div class="ver">v' + fmtVersion() + '</div>';
+  desktop.appendChild(el);
+}
+
+// 已有文档的版本徽章全部更新为当前版本
+function updateAllBadges() {
+  const v = "v" + fmtVersion();
+  desktop.querySelectorAll(".doc .ver").forEach(b => { b.textContent = v; });
+}
+
+// 每秒：版本 +0.1，每个现有文档自我复制一份（数量翻倍）
+function tick() {
+  seconds++;
+  versionTenths++;
+  const existing = docCount;
+  const target = Math.min(existing * 2, MAX_DOCS);
+  updateAllBadges();
+  for (let i = existing; i < target; i++) createDoc();
+  refreshStats();
+  if (docCount >= MAX_DOCS) {
+    stop();
+    showToast("⚠️ 已达到安全上限 " + MAX_DOCS + " 份文档，自动停止，防止页面卡死。可以清空后重新开始。");
+  }
+}
+
+function start() {
+  if (running) return;
+  if (docCount === 0) {           // 点开后新建桌面文档 1 个，版本 1.0
+    versionTenths = 10;
+    seconds = 0;
+    createDoc();
+    refreshStats();
+    showToast("📄 新建文档 1 份，版本 1.0 —— 每过一秒，它都会更新并复制自己");
+  }
+  running = true;
+  timer = setInterval(tick, 1000);
+  btnStart.disabled = true;
+  btnStart.textContent = "▶ 迭代中…";
+  btnStop.disabled = false;
+}
+
+function stop() {
+  if (timer) clearInterval(timer);
+  timer = null;
+  running = false;
+  btnStart.disabled = false;
+  btnStart.textContent = docCount > 0 ? "▶ 继续迭代" : "▶ 点开新建文档";
+  btnStop.disabled = true;
+}
+
+function clearAll() {
+  stop();
+  desktop.innerHTML =
+    '<div id="emptyHint">桌面已清空<br>点击右上角「点开新建文档」，重新开始自我迭代……</div>';
+  versionTenths = 10;
+  seconds = 0;
+  docCount = 0;
+  btnStart.textContent = "▶ 点开新建文档";
+  refreshStats();
+  showToast("🗑 已清空所有产生的文档");
+}
+
+btnStart.addEventListener("click", start);
+btnStop.addEventListener("click", () => { stop(); showToast("⏸ 已停止迭代，当前 " + docCount + " 份 v" + fmtVersion()); });
+btnClear.addEventListener("click", clearAll);
+
+// 任务栏时钟
+function clock() {
+  const d = new Date();
+  document.getElementById("clock").textContent =
+    d.toLocaleTimeString("zh-CN", { hour12: false });
+}
+clock(); setInterval(clock, 1000);
+refreshStats();
+</script>
+</body>
+</html>
