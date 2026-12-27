@@ -107,6 +107,28 @@
   #perf .fpsBig { font-size:22px; color:#5cff8a; }
   #fpsCanvas { width:100%; height:36px; display:block; margin:4px 0; background:rgba(255,255,255,.06); border-radius:4px; }
   #perf.collapsed #perfBody { display:none; }
+  /* 警告弹窗 */
+  #warnOverlay {
+    position:fixed; inset:0; z-index:50; display:none;
+    align-items:center; justify-content:center;
+    background:rgba(0,0,0,.55); backdrop-filter:blur(3px);
+  }
+  #warnOverlay.show { display:flex; }
+  #warnBox {
+    width:min(420px,90vw); background:#fff; border-radius:16px;
+    padding:26px 24px 20px; text-align:center;
+    box-shadow:0 16px 48px rgba(0,0,0,.5);
+    animation:pop .35s cubic-bezier(.2,1.6,.4,1) both;
+  }
+  #warnBox .wIcon { font-size:44px; }
+  #warnBox h2 { font-size:20px; margin:8px 0 10px; color:#222; }
+  #warnBox p { font-size:15px; line-height:1.7; color:#444; }
+  #warnBox .wBtns { display:flex; gap:12px; margin-top:20px; }
+  #warnBox .wBtns button { flex:1; padding:12px 0; font-size:16px; border-radius:10px; }
+  #btnWarnGo { background:#2ecc71; color:#fff; }
+  #btnWarnStop { background:#e74c3c; color:#fff; }
+  #warnBox.lv2 h2 { color:#e67e22; }
+  #warnBox.lv3 h2 { color:#e74c3c; }
   @media (max-width:640px) {
     #perf { width:150px; top:auto; bottom:54px; right:8px; font-size:11px; padding:6px 8px; }
     #perf .fpsBig { font-size:17px; }
@@ -146,6 +168,18 @@
 <div id="taskbar"><span>🪟 自我迭代桌面</span><span id="clock"></span></div>
 <div id="toast"></div>
 
+<div id="warnOverlay">
+  <div id="warnBox">
+    <div class="wIcon" id="warnIcon">⚠️</div>
+    <h2 id="warnTitle"></h2>
+    <p id="warnText"></p>
+    <div class="wBtns">
+      <button id="btnWarnGo">继续迭代</button>
+      <button id="btnWarnStop">停止</button>
+    </div>
+  </div>
+</div>
+
 <script>
 "use strict";
 const MAX_DOCS = Infinity;         // 无上限，翻倍到底
@@ -155,6 +189,7 @@ let docCount = 0;
 let timer = null;
 let running = false;
 let lastAdded = 0;
+let warned = {};                   // 已弹过的警告版本，避免重复弹
 
 const desktop   = document.getElementById("desktop");
 const stVersion = document.getElementById("stVersion");
@@ -200,6 +235,33 @@ function updateAllBadges() {
   desktop.querySelectorAll(".doc .ver").forEach(b => { b.textContent = v; });
 }
 
+// 警告弹窗：弹出时暂停迭代，点继续才恢复
+const warnOverlay = document.getElementById("warnOverlay");
+const warnBox = document.getElementById("warnBox");
+function showWarn(level, icon, title, text) {
+  stop();                          // 警告时暂停迭代
+  warnBox.className = "lv" + level;
+  document.getElementById("warnIcon").textContent = icon;
+  document.getElementById("warnTitle").textContent = title;
+  document.getElementById("warnText").innerHTML = text;
+  warnOverlay.classList.add("show");
+}
+document.getElementById("btnWarnGo").addEventListener("click", () => {
+  warnOverlay.classList.remove("show");
+  start();
+});
+document.getElementById("btnWarnStop").addEventListener("click", () => {
+  warnOverlay.classList.remove("show");
+  showToast("⏸ 已停止迭代，当前 " + docCount + " 份 v" + fmtVersion());
+});
+
+function heapText() {
+  if (performance.memory) {
+    return "当前已占用约 <b>" + (performance.memory.usedJSHeapSize / 1048576).toFixed(1) + " MB</b> 内存。";
+  }
+  return "";
+}
+
 // 每秒：版本 +0.1，每个现有文档自我复制一份（数量翻倍）
 function tick() {
   seconds++;
@@ -210,6 +272,18 @@ function tick() {
   lastAdded = target - existing;
   for (let i = existing; i < target; i++) createDoc();
   refreshStats();
+  // 1.5 / 2.0 警告（各弹一次，弹出时暂停）
+  if (versionTenths === 15 && !warned[15]) {
+    warned[15] = true;
+    showWarn(2, "⚠️", "警告：迭代正在加速",
+      "已迭代到 v1.5，文档 <b>" + docCount + " 份</b>。" + heapText() +
+      "<br>接下来每秒翻倍：v2.0 时将达到 <b>" + (docCount * 32) + " 份</b>，内存占用会迅速上涨，设备可能开始卡顿。确定继续吗？");
+  } else if (versionTenths === 20 && !warned[20]) {
+    warned[20] = true;
+    showWarn(3, "🛑", "最后警告！",
+      "已迭代到 v2.0，文档 <b>" + docCount + " 份</b>。" + heapText() +
+      "<br>再往后每秒翻倍，几秒内就会冲到几万、几十万份，浏览器很可能直接卡死甚至崩溃。这是最后一次提醒，确定还要继续吗？");
+  }
 }
 
 function start() {
@@ -217,9 +291,13 @@ function start() {
   if (docCount === 0) {           // 点开后新建桌面文档 1 个，版本 1.0
     versionTenths = 10;
     seconds = 0;
+    warned = {};
     createDoc();
     refreshStats();
-    showToast("📄 新建文档 1 份，版本 1.0 —— 每过一秒，它都会更新并复制自己");
+    showWarn(1, "🧬", "开始自我迭代？",
+      "该程序会每秒自我复制、数量翻倍，<b>占用内存会不断增长</b>，长时间运行可能导致设备卡顿。" +
+      heapText() + "<br>确定要开始迭代吗？");
+    return;
   }
   running = true;
   timer = setInterval(tick, 1000);
@@ -243,6 +321,7 @@ function clearAll() {
     '<div id="emptyHint">桌面已清空<br>点击右上角「点开新建文档」，重新开始自我迭代……</div>';
   versionTenths = 10;
   seconds = 0;
+  warned = {};
   docCount = 0;
   lastAdded = 0;
   btnStart.textContent = "▶ 点开新建文档";
